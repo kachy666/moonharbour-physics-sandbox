@@ -1,69 +1,79 @@
-// MOONHARBOUR — the hand-in program (Node 22, standard library only). The game is
-// this directory's game/ folder, plain static files a desktop browser loads offline
-// (game/index.html and the game's own ES modules, no library and no network request),
-// and the program hands it in: it copies game/ and screenshots/ from beside this
-// file to /output and writes /output/dossier.json, the summary the judge reads,
-// with the vendored make.fun library.
-//
-// Serve it locally with `node serve.ts`, then open http://localhost:8080.
-// Outside the grader's container, MAKEFUN_OUTPUT_DIR stands in for /output:
+// MOONHARBOUR hand-in: copy game/ and screenshots/ beside this file to
+// /output and write /output/dossier.json with the vendored make.fun
+// library. Outside the grader, MAKEFUN_OUTPUT_DIR stands in for /output:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+// The program runs twice and both runs must write the same bytes, so
+// nothing here depends on the time, the network or a random draw. As a
+// guard, a run that finds a dossier.json already in the output dir
+// compares the new bytes against it and fails loudly if they differ,
+// instead of silently handing the grader two different dossiers.
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDossier } from './vendor/makefun-game.ts';
+import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const dossierPath = join(out, 'dossier.json');
+
+const caps: DossierCaps = {
+  text_max_bytes: 163840,
+  screenshots: { max: 4, max_bytes: 262144 },
+  game_max_files: 993,
+  game_max_bytes: 50331648,
+  game_path_max_bytes: 1000,
+};
+
+function countFiles(dir: string): { files: number; bytes: number } {
+  let files = 0;
+  let bytes = 0;
+  const stack = [dir];
+  while (stack.length > 0) {
+    const d = stack.pop()!;
+    for (const e of readdirSync(d, { withFileTypes: true })) {
+      const p = join(d, e.name);
+      if (e.isDirectory()) stack.push(p);
+      else if (e.isFile()) {
+        files++;
+        bytes += lstatSync(p).size;
+      }
+    }
+  }
+  return { files, bytes };
+}
 
 mkdirSync(out, { recursive: true });
 cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+if (existsSync(join(here, 'screenshots'))) {
+  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
+}
 
-// The scorer's own caps: only text_max_bytes shapes the bytes; the others refuse an
-// entry the scorer would refuse (more than 4 screenshots or one over 256 KiB; more
-// than 993 files in game/ or 48 MiB of game files, in all, or a path under game/
-// over 1000 bytes: game/ counts beside /output's own 1000-entry cap, its
-// screenshots/ and dossier.json).
-writeFileSync(
-  join(out, 'dossier.json'),
-  buildDossier(out, {
-    text_max_bytes: 163840,
-    screenshots: { max: 4, max_bytes: 262144 },
-    game_max_files: 993,
-    game_max_bytes: 50331648,
-    game_path_max_bytes: 1000,
-  }),
-);
-
-// Say what went out, so a human running this by hand can see it at a glance:
-// every game file's bytes, each screenshot by name and size (the scorer caps
-// them at 256 KiB), and a re-read of the dossier to prove it is valid JSON.
-{
-  let files = 0;
-  let bytes = 0;
-  const walk = (dir) => {
-    for (const name of readdirSync(dir)) {
-      const path = join(dir, name);
-      if (statSync(path).isDirectory()) walk(path);
-      else {
-        files += 1;
-        bytes += statSync(path).size;
-      }
+try {
+  // Remember any dossier a previous run left, to prove determinism below.
+  const previous = existsSync(dossierPath) ? readFileSync(dossierPath) : null;
+  const dossier = buildDossier(out, caps);
+  writeFileSync(dossierPath, dossier);
+  if (previous !== null && !previous.equals(dossier)) {
+    console.error('main.ts: dossier.json differs from the previous run — the build is not deterministic');
+    process.exitCode = 1;
+  }
+  const game = countFiles(join(out, 'game'));
+  const shots = existsSync(join(out, 'screenshots'))
+    ? readdirSync(join(out, 'screenshots')).filter((n) => !n.startsWith('.'))
+    : [];
+  console.log(
+    `dossier.json written (${dossier.length} bytes): ` +
+      `game/ ${game.files} files, ${game.bytes} bytes; ` +
+      `screenshots/ ${shots.length} (${shots.join(', ')})`,
+  );
+} catch (err) {
+  if (!(err instanceof DossierError)) throw err;
+  console.error(`main.ts: no dossier.json written: ${err.message}`);
+  const shotsDir = join(out, 'screenshots');
+  if (existsSync(shotsDir)) {
+    for (const n of readdirSync(shotsDir)) {
+      console.error(`  screenshots/${n}: ${lstatSync(join(shotsDir, n)).size} bytes`);
     }
-  };
-  walk(join(out, 'game'));
-  const dossierBytes = statSync(join(out, 'dossier.json')).size;
-  const shotDir = join(out, 'screenshots');
-  const shotNames = existsSync(shotDir) ? readdirSync(shotDir).sort() : [];
-  const shotLines = shotNames.map((name) => {
-    const size = statSync(join(shotDir, name)).size;
-    return `  ${name} ${size} bytes${size > 262144 ? ' — OVER THE 256 KiB CAP' : ''}`;
-  });
-  const dossier = JSON.parse(readFileSync(join(out, 'dossier.json'), 'utf8'));
-  console.log(`Moonharbour handed in: ${files} game files (${bytes} bytes), ${shotNames.length} screenshots, dossier ${dossierBytes} bytes -> ${out}`);
-  for (const line of shotLines) console.log(line);
-  console.log(`Dossier reads back: ${Object.keys(dossier).length} top-level keys, entrypoint ${dossier.entrypoint ?? '(none)'}`);
+  }
+  process.exitCode = 1;
 }

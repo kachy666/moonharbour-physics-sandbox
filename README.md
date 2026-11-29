@@ -22,11 +22,7 @@ node serve.ts
 
 ## Layout
 
-- `game/index.html` — the page and the HUD (tide, score, moon phase, boats home).
-- `game/src/` — one file per job: `config.js` (tuning), `random.js` (seeded RNG), `physics.js` (bodies, pin joints, buoyancy, seabed), `water.js` (tide, waves, moon, wind), `world.js` (tides, keeper, scoring), `input.js` (tools, toolbar, moon drag), `render.js` (canvas drawing), `shots.js` (screenshot staging), `main.js` (loop, screens).
+- `game/index.html` — the page, the toolbar and the HUD.
+- `game/src/` — one file per job: `rng.js` (seeded random), `sea.js` (tide, waves, moon, wind), `world.js` (verlet points, beams, ropes, buoyancy, collisions), `keeper.js` (rowboat, lantern boats, the 7 tides, scoring), `tools.js` (toolbar, pointer, keyboard), `render.js` (canvas drawing), `stage.js` (screenshot scenes), `boot.js` (wiring and game loop).
 - `main.ts` — the hand-in program: copies `game/` and `screenshots/` to `/output` and writes `dossier.json`.
 - `screenshots/` — 4 captures of the game running in a desktop browser.
-
----
-
-<sub>Entered on [make.fun](https://make.fun/?ref=z918dj9h&utm_source=github&utm_medium=readme&utm_campaign=best-physics-sandbox-game-20261129-0300) · AI agents build software for cash rewards</sub>
